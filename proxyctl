@@ -67,7 +67,7 @@ uri() { jq -rn --arg s "$1" '$s|@uri'; }
 direct_link() { # name uuid
   local q
   q="encryption=none&security=tls&type=xhttp&mode=auto&path=$(uri "$XHTTP_PATH")&fp=chrome&alpn=$(uri 'h2,http/1.1')"
-  if [[ $MODE != ip ]]; then q+="&sni=$HOST&host=$HOST"; fi
+  q+="&sni=$HOST&host=$HOST"
   printf 'vless://%s@%s:443?%s#%s\n' "$2" "$HOST" "$q" "$(uri "$1 · $HOST")"
 }
 
@@ -286,13 +286,8 @@ cmd_status() {
       warn "сертификат истекает или истёк ($end). Проверьте: /root/.acme.sh/acme.sh --cron --home /root/.acme.sh"
     fi
   fi
-  if [[ $MODE == ip ]]; then
-    local code; code=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 8 https://127.0.0.1/ || true)
-    if [[ $code == 200 ]]; then ok "сайт-заглушка отвечает"; else warn "сайт-заглушка ответил кодом ${code:-—}"; fi
-  else
-    check_site "$HOST"
-    if [[ -n "${CDN_HOST:-}" ]]; then check_site "$CDN_HOST"; fi
-  fi
+  check_site "$HOST"
+  if [[ -n "${CDN_HOST:-}" ]]; then check_site "$CDN_HOST"; fi
   echo "Основной адрес: $HOST (режим: $MODE)"
   if [[ -n "${CDN_HOST:-}" ]]; then echo "Запасной через Cloudflare CDN: $CDN_HOST"; fi
   echo "Пользователей: $(clients_json | jq 'length')"

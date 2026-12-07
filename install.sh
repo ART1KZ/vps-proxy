@@ -165,19 +165,24 @@ check_ports() {
 }
 
 choose_mode() {
+  if [[ ${MODE:-} == ip ]]; then
+    die "Режим без домена больше не поддерживается: подключение без имени сайта (SNI) заметнее, а сервер не может отклонять чужие подключения. Заведите домен (подойдёт бесплатный поддомен DuckDNS — см. README) и запустите: RECONFIGURE=1 bash install.sh"
+  fi
   if [[ -n "${MODE:-}" && -n "${HOST:-}" ]]; then
-    [[ $MODE == ip ]] && HOST=$SERVER_IP
     info "Повторный запуск: оставляю адрес $HOST (режим $MODE)."
     return
   fi
   echo
-  echo "${c_bold}Адрес сервера.${c_off} Лучше всего — свой домен на Cloudflare: тогда у каждого будет ещё и"
-  echo "запасной профиль через Cloudflare CDN на случай проблем с прямым подключением. Без домена тоже работает, по IP."
+  echo "${c_bold}Адрес сервера — домен.${c_off} Лучше всего свой домен на Cloudflare: тогда у каждого будет ещё и"
+  echo "запасной профиль через Cloudflare CDN. Подойдёт и бесплатный поддомен (DuckDNS, Dynu), который уже указывает на $SERVER_IP."
   echo
-  ask DOMAIN "Домен или поддомен для прокси (Enter — работать без домена, по IP)" ""
+  ask DOMAIN "Домен или поддомен для прокси (например sync.example.com)" ""
   DOMAIN=${DOMAIN,,}; DOMAIN=${DOMAIN#http://}; DOMAIN=${DOMAIN#https://}; DOMAIN=${DOMAIN%%/*}; DOMAIN=${DOMAIN%.}
   if [[ -z "$DOMAIN" ]]; then
-    MODE=ip; HOST=$SERVER_IP; return
+    die "Нужен домен: без него подключение заметнее и сервер не может отклонять чужие подключения. Нет своего — заведите бесплатный поддомен (DuckDNS, 2 минуты, см. README, шаг 2) и запустите установку ещё раз."
+  fi
+  if is_ipv4 "$DOMAIN"; then
+    die "Нужен домен, а не IP-адрес. Нет своего — заведите бесплатный поддомен (DuckDNS, 2 минуты, см. README, шаг 2)."
   fi
   if [[ "$DOMAIN" == *[![:ascii:]]* ]] && command -v idn2 >/dev/null; then
     DOMAIN=$(LC_ALL=C.UTF-8 idn2 "$DOMAIN") || die "Не удалось разобрать домен: $DOMAIN"   # пример.рф -> xn--e1afmkfd.xn--p1ai
@@ -458,25 +463,22 @@ write_nginx() {
       # Separate pools: h2c and HTTP/1.1 connections to Xray must never be mixed.
       echo "upstream vps_proxy_h2c { server 127.0.0.1:$XRAY_PORT; keepalive 32; }"
       echo "upstream vps_proxy_http { server 127.0.0.1:$XRAY_PORT; keepalive 32; }"
-      if [[ $MODE == ip ]]; then
-        emit_vhost _ direct " default_server"
+      # SNI is required: a handshake without our name (bare IP, scanners, foreign names)
+      # gets no certificate and no page.
+      echo "server {"
+      listen 443 " ssl$http2_listen default_server"
+      if ver_ge "$ver" 1.19.4; then
+        echo "    ssl_reject_handshake on;"
       else
-        # Probes by bare IP or by a foreign domain name get no certificate and no page.
-        echo "server {"
-        listen 443 " ssl$http2_listen default_server"
-        if ver_ge "$ver" 1.19.4; then
-          echo "    ssl_reject_handshake on;"
-        else
-          echo "    ssl_certificate $CERT_DIR/dummy.pem;"
-          echo "    ssl_certificate_key $CERT_DIR/dummy.key;"
-          echo "    return 444;"
-        fi
-        echo "    server_name _;"
-        echo "    server_tokens off;"
-        echo "}"
-        emit_vhost "$HOST" direct ""
-        if [[ -n "${CDN_HOST:-}" ]]; then emit_vhost "$CDN_HOST" cdn ""; fi
+        echo "    ssl_certificate $CERT_DIR/dummy.pem;"
+        echo "    ssl_certificate_key $CERT_DIR/dummy.key;"
+        echo "    return 444;"
       fi
+      echo "    server_name _;"
+      echo "    server_tokens off;"
+      echo "}"
+      emit_vhost "$HOST" direct ""
+      if [[ -n "${CDN_HOST:-}" ]]; then emit_vhost "$CDN_HOST" cdn ""; fi
     fi
   } >"$NGINX_CONF.new"
 
@@ -500,7 +502,7 @@ cert_ok() {
   openssl x509 -checkend 86400 -noout -in "$CERT_DIR/fullchain.pem" >/dev/null 2>&1 || return 1
   local name check
   for name in "$HOST" ${CDN_HOST:+"$CDN_HOST"}; do
-    check=(-checkhost "$name"); if is_ipv4 "$name"; then check=(-checkip "$name"); fi
+    check=(-checkhost "$name")
     grep -q ' does match' <<<"$(openssl x509 -noout "${check[@]}" -in "$CERT_DIR/fullchain.pem" 2>/dev/null || true)" || return 1
   done
 }
@@ -516,7 +518,7 @@ issue_cert() {
   if [[ "${TEST_SELF_SIGNED:-0}" == 1 ]]; then
     if cert_ok; then return 0; fi
     warn "TEST_SELF_SIGNED=1: выпускаю самоподписанный сертификат. Только для тестов!"
-    local san="DNS:$HOST${CDN_HOST:+,DNS:$CDN_HOST}"; if is_ipv4 "$HOST"; then san="IP:$HOST"; fi
+    local san="DNS:$HOST${CDN_HOST:+,DNS:$CDN_HOST}"
     openssl req -x509 -nodes -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -days 30 \
       -subj "/CN=$HOST" -addext "subjectAltName=$san" \
       -keyout "$CERT_DIR/key.pem" -out "$CERT_DIR/fullchain.pem" 2>/dev/null
@@ -546,18 +548,12 @@ issue_cert() {
     domain)
       "${acme[@]}" --issue --webroot "$ACME_ROOT" -d "$HOST" --keylength ec-256 || rc=$?
       ;;
-    ip)
-      # IP certificates exist only in the 6-day "shortlived" profile; renew every 3 days.
-      "${acme[@]}" --issue --webroot "$ACME_ROOT" -d "$HOST" --keylength ec-256 \
-        --cert-profile shortlived --days 3 || rc=$?
-      ;;
   esac
   # rc 2 = certificate is still valid, nothing to do.
   if [[ $rc != 0 && $rc != 2 ]]; then
     case "$MODE" in
       cloudflare) warn "Let's Encrypt не выдал сертификат (см. вывод выше). Частая причина: домен в Cloudflare ещё не Active (NS у регистратора не сменились) или у токена нет прав на DNS." ;;
       domain) warn "Let's Encrypt не выдал сертификат (см. вывод выше). Частые причины: порт 80 закрыт в панели хостера; у домена есть AAAA-запись (IPv6), ведущая не сюда." ;;
-      ip) warn "Let's Encrypt не выдал сертификат на IP (см. вывод выше). Частая причина: порт 80 закрыт в панели хостера." ;;
     esac
     return 1
   fi
@@ -593,9 +589,7 @@ write_xray_config() {
       {type:"field", domain:["geosite:category-ru", "regexp:\\.(ru|su|xn--p1ai)$"], outboundTag:$t},
       {type:"field", ip:["geoip:ru"], outboundTag:$t}]')
   fi
-  if [[ $MODE != ip ]]; then
-    self_rule=$(jq -nc --arg h "$HOST" --arg c "${CDN_HOST:-}" '[{type:"field", domain:(["full:"+$h] + (if $c != "" then ["full:"+$c] else [] end)), outboundTag:"block"}]')
-  fi
+  self_rule=$(jq -nc --arg h "$HOST" --arg c "${CDN_HOST:-}" '[{type:"field", domain:(["full:"+$h] + (if $c != "" then ["full:"+$c] else [] end)), outboundTag:"block"}]')
 
   local tmp; tmp=$(mktemp --suffix=.json)  # Xray picks the config format by extension
   jq -n \
@@ -727,11 +721,9 @@ EOF
 
 self_test() {
   info "Проверяю, что всё отвечает…"
-  local code ip_opt=()
-  [[ $MODE != ip ]] && ip_opt=(--resolve "$HOST:443:127.0.0.1")
-  local url="https://$HOST"; [[ $MODE == ip ]] && url="https://127.0.0.1"
-  local k=(); [[ "${TEST_SELF_SIGNED:-0}" == 1 || $MODE == ip ]] && k=(-k)
-  code=$(curl -s -o /dev/null -w '%{http_code}' "${k[@]}" "${ip_opt[@]}" --max-time 10 "$url/" || true)
+  local code k=()
+  if [[ "${TEST_SELF_SIGNED:-0}" == 1 ]]; then k=(-k); fi
+  code=$(curl -s -o /dev/null -w '%{http_code}' "${k[@]}" --resolve "$HOST:443:127.0.0.1" --max-time 10 "https://$HOST/" || true)
   [[ $code == 200 ]] || warn "Сайт-заглушка ответил кодом $code вместо 200."
   systemctl is-active --quiet xray || die "Xray не запустился: journalctl -u xray -n 50"
   systemctl is-active --quiet nginx || die "nginx не запустился: journalctl -u nginx -n 50"

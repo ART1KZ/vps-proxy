@@ -2,9 +2,9 @@
 # End-to-end test in Docker: installs vps-proxy into a systemd container ("the VPS"),
 # then connects a real Xray client using the vless:// link that proxyctl prints.
 #
-# Usage: test/e2e.sh [domain|ip|cloudflare] [base-image] [RU_TRAFFIC: block|warp]
+# Usage: test/e2e.sh [domain|cloudflare] [base-image] [RU_TRAFFIC: block|warp]
 #   test/e2e.sh domain ubuntu:24.04
-#   test/e2e.sh ip debian:12
+#   test/e2e.sh domain debian:12
 #   test/e2e.sh cloudflare ubuntu:22.04   # against test/cf-mock.py, a fake Cloudflare API
 # Needs Docker with privileged containers (systemd inside). Certificates are self-signed
 # (TEST_SELF_SIGNED=1): Let's Encrypt cannot reach a container.
@@ -65,8 +65,6 @@ case $MODE in
     docker exec -d "$VPS" python3 /cf-mock.py 8787 example.test
     sleep 1
     env_args+=(-e "DOMAIN=$DOMAIN_NAME" -e CF_TOKEN=testtoken "${cf_env[@]}"); HOST=$DOMAIN_NAME ;;
-  ip)
-    env_args+=(-e DOMAIN=); HOST=$IP ;;
   *) echo "unknown mode $MODE"; exit 2 ;;
 esac
 
@@ -81,6 +79,11 @@ if [[ $MODE == cloudflare ]]; then
   check "wrong token is refused clearly" bash -c "docker exec -e NONINTERACTIVE=1 -e TEST_SELF_SIGNED=1 -e SERVER_IP=$IP -e RU_TRAFFIC=block -e DOMAIN=$DOMAIN_NAME -e CF_TOKEN=bad ${cf_env[*]} $VPS bash /src/install.sh 2>&1 | grep -q 'Токен не видит зону'"
   docker exec "$VPS" curl -fsS -X POST -d '{"status":"active"}' "$CF_MOCK/__status" >/dev/null
 fi
+
+echo "== install.sh refuses to run without a domain"
+base_env=(-e NONINTERACTIVE=1 -e TEST_SELF_SIGNED=1 -e "SERVER_IP=$IP" -e RU_TRAFFIC=block)
+check "no domain: refused with a pointer to a free subdomain" bash -c "docker exec ${base_env[*]} -e DOMAIN= $VPS bash /src/install.sh 2>&1 | grep -q 'DuckDNS'"
+check "IP instead of a domain: refused" bash -c "docker exec ${base_env[*]} -e DOMAIN=$IP $VPS bash /src/install.sh 2>&1 | grep -q 'Нужен домен, а не IP'"
 
 echo "== run install.sh (mode $MODE)"
 docker exec "${env_args[@]}" "$VPS" bash /src/install.sh | tail -n 25
@@ -113,10 +116,8 @@ LINK=$(docker exec "$VPS" proxyctl link alice --no-qr | sed -n 1p)
 echo "   link: ${LINK:0:60}…"
 check "link has xhttp + tls + secret path" bash -c "[[ '$LINK' == vless://*'@$HOST:443?'*type=xhttp* && '$LINK' == *security=tls* && '$LINK' == *path=%2Fapi%2F* ]]"
 check "decoy website answers 200 over valid TLS" docker exec "$CLI" sh -c "curl -fsS --cacert /ca.pem https://$HOST/ | grep -q '&copy;'"
-if [[ $MODE != ip ]]; then
-  check "foreign SNI gets no page" bash -c "! docker exec $CLI curl -sk --max-time 5 --resolve other.example:443:$IP https://other.example/"
-  check "bare IP without SNI is rejected" bash -c "! docker exec $CLI curl -sk --max-time 5 https://$IP/"
-fi
+check "foreign SNI gets no page" bash -c "! docker exec $CLI curl -sk --max-time 5 --resolve other.example:443:$IP https://other.example/"
+check "bare IP without SNI is rejected" bash -c "! docker exec $CLI curl -sk --max-time 5 https://$IP/"
 SUB=$(docker exec "$VPS" proxyctl link alice --sub)
 check "subscription URL serves alice's profiles" bash -c "docker exec $CLI curl -fsS --cacert /ca.pem '$SUB' | base64 -d | grep -q '^vless://'"
 check "Happ gets routing with the subscription (Russia direct)" in_cli "curl -fsSI -A 'Happ/3.10.0/Android' --cacert /ca.pem '$SUB' | tr -d '\r' | sed -n 's|^routing: happ://routing/onadd/||Ip' | base64 -d | jq -e '.DirectSites | index(\"geosite:category-ru\")'"

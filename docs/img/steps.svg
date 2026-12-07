@@ -10,16 +10,14 @@
 <rect x="53" y="206" width="90" height="26" rx="13" fill="#3b82f6" fill-opacity="0.18"/>
 <text x="98" y="224" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#3b82f6" font-weight="700" text-anchor="middle" >~5 мин</text>
 <path d="M182 154 l7 0 m-4 -5 l5 5 l-5 5" fill="none" stroke="#475569" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-<rect x="192" y="56" width="164" height="196" rx="14" fill="#1e293b" stroke="#f59e0b" stroke-width="2" stroke-dasharray="7 5"/>
+<rect x="192" y="56" width="164" height="196" rx="14" fill="#1e293b" stroke="#f59e0b" stroke-width="2"/>
 <circle cx="274" cy="98" r="24" fill="#f59e0b"/>
 <text x="274" y="106" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle" >2</text>
-<text x="274" y="150" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="15" fill="#f8fafc" font-weight="700" text-anchor="middle" >Домен + Cloudflare</text>
-<text x="274" y="172" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#94a3b8" font-weight="normal" text-anchor="middle" >запасной путь</text>
-<text x="274" y="188" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#94a3b8" font-weight="normal" text-anchor="middle" >через CDN</text>
+<text x="274" y="150" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="15" fill="#f8fafc" font-weight="700" text-anchor="middle" >Свой домен</text>
+<text x="274" y="172" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#94a3b8" font-weight="normal" text-anchor="middle" >Cloudflare или</text>
+<text x="274" y="188" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#94a3b8" font-weight="normal" text-anchor="middle" >бесплатный DuckDNS</text>
 <rect x="229" y="206" width="90" height="26" rx="13" fill="#f59e0b" fill-opacity="0.18"/>
-<text x="274" y="224" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#f59e0b" font-weight="700" text-anchor="middle" >10–30 мин</text>
-<rect x="232" y="47" width="84" height="18" rx="9" fill="#0f172a" stroke="#f59e0b"/>
-<text x="274" y="60" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="11" fill="#f59e0b" font-weight="600" text-anchor="middle" >по желанию</text>
+<text x="274" y="224" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#f59e0b" font-weight="700" text-anchor="middle" >5–30 мин</text>
 <path d="M358 154 l7 0 m-4 -5 l5 5 l-5 5" fill="none" stroke="#475569" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 <rect x="368" y="56" width="164" height="196" rx="14" fill="#1e293b" stroke="#8b5cf6" stroke-width="2"/>
 <circle cx="450" cy="98" r="24" fill="#8b5cf6"/>
