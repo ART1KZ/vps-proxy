@@ -259,11 +259,34 @@ EOF
   sysctl -q -p /etc/sysctl.d/99-vps-proxy.conf || warn "Часть настроек ядра не применилась (на некоторых VPS это запрещено) — не страшно."
 }
 
+# The latest Xray release straight from GitHub's "latest/download" link: unlike the official
+# installer's version lookup, it does not use the GitHub API, whose per-IP limit (403) shared
+# hosting and CI addresses hit. The SHA2-256 from the release's .dgst file is checked.
+download_xray_zip() { # destination
+  local name url want got
+  case "$(uname -m)" in
+    x86_64) name=Xray-linux-64.zip ;;
+    aarch64) name=Xray-linux-arm64-v8a.zip ;;
+    *) return 1 ;;
+  esac
+  url="https://github.com/XTLS/Xray-core/releases/latest/download/$name"
+  curl -fsSL --retry 4 --retry-delay 5 --retry-all-errors -o "$1" "$url" || return 1
+  want=$(curl -fsSL --retry 4 --retry-delay 5 --retry-all-errors "$url.dgst" | awk -F'= *' '$1=="SHA2-256" {print $2; exit}' || true)
+  got=$(sha256sum "$1" | cut -d' ' -f1)
+  [[ -n $want && $got == "$want" ]]
+}
+
 install_xray() {
   info "Ставлю Xray-core (официальный скрипт XTLS/Xray-install)…"
-  local script; script=$(mktemp)
-  curl -fsSL "$XRAY_INSTALL_URL" -o "$script"
-  bash "$script" install --without-logfiles
+  local script zip; script=$(mktemp); zip=$(mktemp --suffix=.zip)
+  curl -fsSL --retry 4 --retry-delay 5 --retry-all-errors "$XRAY_INSTALL_URL" -o "$script"
+  if download_xray_zip "$zip"; then
+    bash "$script" install --local "$zip" --without-logfiles
+  else
+    warn "Прямая загрузка Xray не удалась — пробую обычным способом официального скрипта."
+    bash "$script" install --without-logfiles
+  fi
+  rm -f "$zip"
   info "Обновляю базы geoip/geosite (полные версии)…"
   bash "$script" update-geodata || warn "Не удалось обновить geodata, оставляю встроенные."
   rm -f "$script"

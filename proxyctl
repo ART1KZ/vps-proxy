@@ -296,9 +296,26 @@ cmd_status() {
   return 0
 }
 
+# The latest Xray release straight from GitHub's "latest/download" link: unlike the official
+# installer's version lookup, it does not use the GitHub API, whose per-IP limit (403) shared
+# hosting and CI addresses hit. The SHA2-256 from the release's .dgst file is checked.
+download_xray_zip() { # destination
+  local name url want got
+  case "$(uname -m)" in
+    x86_64) name=Xray-linux-64.zip ;;
+    aarch64) name=Xray-linux-arm64-v8a.zip ;;
+    *) return 1 ;;
+  esac
+  url="https://github.com/XTLS/Xray-core/releases/latest/download/$name"
+  curl -fsSL --retry 4 --retry-delay 5 --retry-all-errors -o "$1" "$url" || return 1
+  want=$(curl -fsSL --retry 4 --retry-delay 5 --retry-all-errors "$url.dgst" | awk -F'= *' '$1=="SHA2-256" {print $2; exit}' || true)
+  got=$(sha256sum "$1" | cut -d' ' -f1)
+  [[ -n $want && $got == "$want" ]]
+}
+
 run_xray_installer() {
   local script; script=$(mktemp)
-  curl -fsSL "$XRAY_INSTALL_URL" -o "$script"
+  curl -fsSL --retry 4 --retry-delay 5 --retry-all-errors "$XRAY_INSTALL_URL" -o "$script"
   bash "$script" "$@"
   rm -f "$script"
 }
@@ -314,7 +331,14 @@ cmd_update_geodata() {   # weekly timer: geodata for Xray + fresh routing rules 
 }
 
 cmd_update() {
-  run_xray_installer install --without-logfiles
+  local zip; zip=$(mktemp --suffix=.zip)
+  if download_xray_zip "$zip"; then
+    run_xray_installer install --local "$zip" --without-logfiles
+  else
+    warn "Прямая загрузка Xray не удалась — пробую обычным способом официального скрипта."
+    run_xray_installer install --without-logfiles
+  fi
+  rm -f "$zip"
   cmd_update_geodata
   ok "Xray обновлён: $(/usr/local/bin/xray version | head -n1)"
 }
