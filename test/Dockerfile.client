@@ -1,0 +1,5 @@
+FROM debian:12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates unzip jq procps nginx-light \
+ && arch=$(dpkg --print-architecture) && case $arch in amd64) a=64;; arm64) a=arm64-v8a;; esac \
+ && curl -fsSL -o /tmp/x.zip https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-$a.zip \
+ && unzip -q /tmp/x.zip xray -d /usr/local/bin && rm /tmp/x.zip && apt-get clean

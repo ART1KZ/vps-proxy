@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="272" viewBox="0 0 900 272" role="img">
+<rect width="900" height="272" rx="18" fill="#0f172a"/>
+<text x="450" y="36" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="18" fill="#f8fafc" font-weight="700" text-anchor="middle" >Путь от нуля до работающего прокси</text>
+<rect x="16" y="56" width="164" height="196" rx="14" fill="#1e293b" stroke="#3b82f6" stroke-width="2"/>
+<circle cx="98" cy="98" r="24" fill="#3b82f6"/>
+<text x="98" y="106" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle" >1</text>
+<text x="98" y="150" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="15" fill="#f8fafc" font-weight="700" text-anchor="middle" >Арендовать VPS</text>
+<text x="98" y="172" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#94a3b8" font-weight="normal" text-anchor="middle" >любой хостер</text>
+<text x="98" y="188" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#94a3b8" font-weight="normal" text-anchor="middle" >в Европе</text>
+<rect x="53" y="206" width="90" height="26" rx="13" fill="#3b82f6" fill-opacity="0.18"/>
+<text x="98" y="224" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#3b82f6" font-weight="700" text-anchor="middle" >~5 мин</text>
+<path d="M182 154 l7 0 m-4 -5 l5 5 l-5 5" fill="none" stroke="#475569" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="192" y="56" width="164" height="196" rx="14" fill="#1e293b" stroke="#f59e0b" stroke-width="2" stroke-dasharray="7 5"/>
+<circle cx="274" cy="98" r="24" fill="#f59e0b"/>
+<text x="274" y="106" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle" >2</text>
+<text x="274" y="150" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="15" fill="#f8fafc" font-weight="700" text-anchor="middle" >Домен + Cloudflare</text>
+<text x="274" y="172" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#94a3b8" font-weight="normal" text-anchor="middle" >запасной путь</text>
+<text x="274" y="188" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#94a3b8" font-weight="normal" text-anchor="middle" >через CDN</text>
+<rect x="229" y="206" width="90" height="26" rx="13" fill="#f59e0b" fill-opacity="0.18"/>
+<text x="274" y="224" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#f59e0b" font-weight="700" text-anchor="middle" >10–30 мин</text>
+<rect x="232" y="47" width="84" height="18" rx="9" fill="#0f172a" stroke="#f59e0b"/>
+<text x="274" y="60" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="11" fill="#f59e0b" font-weight="600" text-anchor="middle" >по желанию</text>
+<path d="M358 154 l7 0 m-4 -5 l5 5 l-5 5" fill="none" stroke="#475569" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="368" y="56" width="164" height="196" rx="14" fill="#1e293b" stroke="#8b5cf6" stroke-width="2"/>
+<circle cx="450" cy="98" r="24" fill="#8b5cf6"/>
+<text x="450" y="106" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle" >3</text>
+<text x="450" y="150" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="15" fill="#f8fafc" font-weight="700" text-anchor="middle" >Зайти на сервер</text>
+<text x="450" y="172" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#94a3b8" font-weight="normal" text-anchor="middle" >PowerShell</text>
+<text x="450" y="188" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#94a3b8" font-weight="normal" text-anchor="middle" >или Терминал</text>
+<rect x="405" y="206" width="90" height="26" rx="13" fill="#8b5cf6" fill-opacity="0.18"/>
+<text x="450" y="224" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#8b5cf6" font-weight="700" text-anchor="middle" >1 мин</text>
+<path d="M534 154 l7 0 m-4 -5 l5 5 l-5 5" fill="none" stroke="#475569" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="544" y="56" width="164" height="196" rx="14" fill="#1e293b" stroke="#10b981" stroke-width="2"/>
+<circle cx="626" cy="98" r="24" fill="#10b981"/>
+<text x="626" y="106" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle" >4</text>
+<text x="626" y="150" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="15" fill="#f8fafc" font-weight="700" text-anchor="middle" >Одна команда</text>
+<text x="626" y="172" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#94a3b8" font-weight="normal" text-anchor="middle" >всё ставится</text>
+<text x="626" y="188" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#94a3b8" font-weight="normal" text-anchor="middle" >само</text>
+<rect x="581" y="206" width="90" height="26" rx="13" fill="#10b981" fill-opacity="0.18"/>
+<text x="626" y="224" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#10b981" font-weight="700" text-anchor="middle" >3–5 мин</text>
+<path d="M710 154 l7 0 m-4 -5 l5 5 l-5 5" fill="none" stroke="#475569" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="720" y="56" width="164" height="196" rx="14" fill="#1e293b" stroke="#ec4899" stroke-width="2"/>
+<circle cx="802" cy="98" r="24" fill="#ec4899"/>
+<text x="802" y="106" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle" >5</text>
+<text x="802" y="150" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="15" fill="#f8fafc" font-weight="700" text-anchor="middle" >QR в приложении</text>
+<text x="802" y="172" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#94a3b8" font-weight="normal" text-anchor="middle" >Happ</text>
+<text x="802" y="188" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#94a3b8" font-weight="normal" text-anchor="middle" >или v2RayTun</text>
+<rect x="757" y="206" width="90" height="26" rx="13" fill="#ec4899" fill-opacity="0.18"/>
+<text x="802" y="224" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#ec4899" font-weight="700" text-anchor="middle" >1 мин</text>
+</svg>

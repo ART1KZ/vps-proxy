@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="600" viewBox="0 0 320 600" role="img">
+<rect x="4" y="4" width="312" height="592" rx="44" fill="#0f172a" stroke="#334155" stroke-width="3"/>
+<rect x="18" y="18" width="284" height="564" rx="32" fill="#f8fafc"/>
+<rect x="124" y="28" width="72" height="18" rx="9" fill="#0f172a"/>
+<text x="40" y="86" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="22" fill="#0f172a" font-weight="700" text-anchor="start" >Подключения</text>
+<rect x="34" y="104" width="252" height="40" rx="10" fill="#e0f2fe"/>
+<text x="48" y="129" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#0369a1" font-weight="600" text-anchor="start" >▾ vps-proxy · sync-cdn.example.com</text>
+<rect x="34" y="156" width="252" height="62" rx="12" fill="#ffffff" stroke="#10b981" stroke-width="2"/>
+<circle cx="56" cy="187" r="7" fill="#10b981"/>
+<text x="74" y="182" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="14" fill="#0f172a" font-weight="700" text-anchor="start" >me · sync.example.com</text>
+<text x="74" y="202" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12" fill="#64748b" font-weight="normal" text-anchor="start" >основное · быстрое</text>
+<rect x="34" y="228" width="252" height="62" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+<circle cx="56" cy="259" r="7" fill="#cbd5e1"/>
+<text x="74" y="254" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="14" fill="#0f172a" font-weight="700" text-anchor="start" >me · CDN (запасной)</text>
+<text x="74" y="274" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12" fill="#64748b" font-weight="normal" text-anchor="start" >если основное не подключается</text>
+<circle cx="160" cy="390" r="62" fill="#10b981"/>
+<circle cx="160" cy="390" r="74" fill="none" stroke="#10b981" stroke-opacity="0.25" stroke-width="10"/>
+<path d="M160 358 L160 392 M138 370 A32 32 0 1 0 182 370" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
+<text x="160" y="494" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="18" fill="#047857" font-weight="700" text-anchor="middle" >Подключено</text>
+<rect x="34" y="518" width="252" height="40" rx="10" fill="#f1f5f9"/>
+<text x="160" y="543" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.5" fill="#334155" font-weight="600" text-anchor="middle" >Маршрутизация: Россия напрямую ✓</text>
+</svg>

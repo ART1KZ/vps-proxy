@@ -1,0 +1,372 @@
+#!/usr/bin/env bash
+# proxyctl: manage users and settings of a vps-proxy server.
+set -Eeuo pipefail
+
+STATE_FILE=/etc/vps-proxy/state.env
+SUBS_DIR=/etc/vps-proxy/subs        # <name> -> subscription id
+SUB_ROOT=/var/www/vps-proxy-sub     # <subscription id> -> base64 list of links, served by nginx
+CERT_DIR=/etc/vps-proxy/cert
+XRAY_CONFIG=/usr/local/etc/xray/config.json
+XRAY_INSTALL_URL=https://github.com/XTLS/Xray-install/raw/main/install-release.sh
+WARP_PORT=40000
+
+c_red=$'\e[31m'; c_grn=$'\e[32m'; c_yel=$'\e[33m'; c_bold=$'\e[1m'; c_off=$'\e[0m'
+ok()   { printf '%s[ok]%s %s\n' "$c_grn" "$c_off" "$*"; }
+warn() { printf '%s[!]%s %s\n' "$c_yel" "$c_off" "$*" >&2; }
+die()  { printf '%s[x]%s %s\n' "$c_red" "$c_off" "$*" >&2; exit 1; }
+
+usage() {
+  cat <<'EOF'
+proxyctl — управление прокси
+
+  proxyctl add <имя>        подключение для нового человека: QR-код подписки и ключи
+  proxyctl del <имя>        удалить человека (его ключи и подписка перестанут работать)
+  proxyctl list             список людей
+  proxyctl link <имя>       показать QR-код и ключи ещё раз
+  proxyctl status           проверить, что всё работает
+  proxyctl update           обновить Xray, базы geoip/geosite и правила маршрутизации
+  proxyctl uninstall        удалить прокси с сервера
+
+Имя — латиница, цифры, точка, дефис или подчёркивание, до 32 символов.
+Если вошли не под root — добавляйте sudo: sudo proxyctl add masha
+EOF
+}
+
+need_root() { [[ $EUID -eq 0 ]] || die "Нужен root: sudo proxyctl $*"; }
+
+load_state() {
+  [[ -r "$STATE_FILE" ]] || die "Не найден $STATE_FILE. Сначала запустите install.sh."
+  # shellcheck disable=SC1090
+  . "$STATE_FILE"
+}
+
+clients_json() { jq -c '[.inbounds[] | select(.tag=="xhttp-in") | .settings.clients[]]' "$XRAY_CONFIG"; }
+
+user_uuid() { jq -r --arg n "$1" '.inbounds[] | select(.tag=="xhttp-in") | .settings.clients[] | select(.email==$n) | .id' "$XRAY_CONFIG"; }
+
+valid_name() { [[ $1 =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,31}$ ]] || die "Плохое имя «$1»: латиница, цифры, . _ - (до 32 символов, не с точки или дефиса)."; }
+
+# Apply a jq filter to the Xray config, check the result, restart Xray.
+edit_config() {
+  local tmp; tmp=$(mktemp --suffix=.json)  # Xray picks the config format by extension
+  jq "$@" "$XRAY_CONFIG" >"$tmp"
+  if ! /usr/local/bin/xray run -test -format json -config "$tmp" >/tmp/vps-proxy-xray-test.log 2>&1; then
+    cat /tmp/vps-proxy-xray-test.log >&2
+    rm -f "$tmp"; die "Xray не принял изменённый конфиг, ничего не поменял."
+  fi
+  install -m 640 -o root -g "$(getent group xray >/dev/null && echo xray || echo root)" "$tmp" "$XRAY_CONFIG"
+  rm -f "$tmp"
+  systemctl restart xray
+}
+
+uri() { jq -rn --arg s "$1" '$s|@uri'; }
+
+# ---------- links and subscriptions ----------
+
+# Direct profile: straight to the server. Mode auto lets the client pick the best XHTTP mode.
+direct_link() { # name uuid
+  local q
+  q="encryption=none&security=tls&type=xhttp&mode=auto&path=$(uri "$XHTTP_PATH")&fp=chrome&alpn=$(uri 'h2,http/1.1')"
+  if [[ $MODE != ip ]]; then q+="&sni=$HOST&host=$HOST"; fi
+  printf 'vless://%s@%s:443?%s#%s\n' "$2" "$HOST" "$q" "$(uri "$1 · $HOST")"
+}
+
+# Backup profile through Cloudflare CDN: packet-up is the mode every CDN passes.
+cdn_link() { # name uuid
+  local q
+  q="encryption=none&security=tls&type=xhttp&mode=packet-up&path=$(uri "$XHTTP_PATH")&fp=chrome&alpn=$(uri 'h2,http/1.1')&sni=$CDN_HOST&host=$CDN_HOST"
+  printf 'vless://%s@%s:443?%s#%s\n' "$2" "$CDN_HOST" "$q" "$(uri "$1 · CDN (запасной)")"
+}
+
+all_links() { # name uuid
+  direct_link "$1" "$2"
+  if [[ -n "${CDN_HOST:-}" ]]; then cdn_link "$1" "$2"; fi
+}
+
+# Subscriptions are served from the CDN name when there is one: it keeps working after an IP block.
+sub_url() { printf 'https://%s%s%s\n' "${CDN_HOST:-$HOST}" "$SUB_PATH" "$1"; }
+
+sub_id() { # name -> id, created on first use
+  install -d -m 700 "$SUBS_DIR"
+  if [[ ! -s "$SUBS_DIR/$1" ]]; then openssl rand -hex 16 >"$SUBS_DIR/$1"; fi
+  cat "$SUBS_DIR/$1"
+}
+
+write_sub() { # name uuid
+  install -d -m 755 "$SUB_ROOT"
+  local id tmp; id=$(sub_id "$1")
+  tmp=$(mktemp "$SUB_ROOT/.sub.XXXXXX")
+  all_links "$1" "$2" | base64 -w0 >"$tmp"
+  chmod 644 "$tmp"
+  mv "$tmp" "$SUB_ROOT/$id"
+}
+
+# Rebuild every subscription from the Xray config: after a re-install, address or path change.
+cmd_sync() {
+  local name id
+  while IFS=$'\t' read -r name id; do
+    [[ -n $name ]] && write_sub "$name" "$id"
+  done < <(clients_json | jq -r '.[] | [.email, .id] | @tsv')
+  # Drop subscriptions of people who are gone.
+  if [[ -d $SUBS_DIR ]]; then
+    for name in "$SUBS_DIR"/*; do
+      [[ -e $name ]] || continue
+      if [[ -z "$(user_uuid "${name##*/}")" ]]; then rm -f "$SUB_ROOT/$(cat "$name")" "$name"; fi
+    done
+  fi
+}
+
+qr() { if command -v qrencode >/dev/null; then qrencode -t ANSIUTF8 -m 2 "$1"; fi; }
+
+cmd_link() {
+  local name=${1:-}; [[ -n $name ]] || die "Укажите имя: proxyctl link <имя>"
+  local id; id=$(user_uuid "$name")
+  [[ -n $id ]] || die "Нет пользователя «$name». Список: proxyctl list"
+  write_sub "$name" "$id"
+  local url; url=$(sub_url "$(sub_id "$name")")
+
+  if [[ "${2:-}" == --no-qr ]]; then all_links "$name" "$id"; return; fi
+  if [[ "${2:-}" == --sub ]]; then echo "$url"; return; fi
+
+  echo "${c_bold}Подписка для «$name»${c_off} — отсканируйте QR в приложении (или вставьте ссылку как подписку):"
+  if [[ -n "${CDN_HOST:-}" ]]; then
+    echo "в приложении появятся два подключения: основное и «CDN (запасной)»."
+  fi
+  qr "$url"
+  echo "$url"
+  echo
+  echo "${c_bold}Отдельные ключи${c_off} (если приложение не умеет подписки):"
+  all_links "$name" "$id"
+}
+
+cmd_add() {
+  local name=${1:-}; [[ -n $name ]] || die "Укажите имя: proxyctl add <имя>"
+  valid_name "$name"
+  [[ -z "$(user_uuid "$name")" ]] || die "«$name» уже есть. Показать ключи: proxyctl link $name"
+  local id; id=$(/usr/local/bin/xray uuid)
+  edit_config --arg n "$name" --arg id "$id" \
+    '(.inbounds[] | select(.tag=="xhttp-in") | .settings.clients) += [{id:$id, email:$n}]'
+  ok "Добавлен «$name». (Xray перезапустился — у остальных подключение на секунду переподключилось.)"
+  cmd_link "$name"
+}
+
+cmd_del() {
+  local name=${1:-}; [[ -n $name ]] || die "Укажите имя: proxyctl del <имя>"
+  [[ -n "$(user_uuid "$name")" ]] || die "Нет пользователя «$name»."
+  edit_config --arg n "$name" \
+    '(.inbounds[] | select(.tag=="xhttp-in") | .settings.clients) |= map(select(.email != $n))'
+  if [[ -s "$SUBS_DIR/$name" ]]; then rm -f "$SUB_ROOT/$(cat "$SUBS_DIR/$name")" "$SUBS_DIR/$name"; fi
+  ok "«$name» удалён: его ключи и подписка больше не работают."
+}
+
+cmd_list() {
+  local n; n=$(clients_json | jq 'length')
+  if [[ $n == 0 ]]; then echo "Пользователей нет. Добавить: proxyctl add <имя>"; return; fi
+  clients_json | jq -r '.[].email'
+}
+
+# ---------- client routing (delivered with subscriptions) ----------
+#
+# Happ and v2RayTun read routing rules from the "routing" header of a subscription response.
+# Both use the same header name with different formats, so nginx picks the value by User-Agent
+# (map in client-routing.conf). Rules come from github.com/DigneZzZ/routing (updated twice a day:
+# Russian sites direct, blocked services through the proxy, ads/torrents blocked). If the download
+# fails, Happ gets a small built-in profile with the same idea.
+
+ROUTING_CONF=/etc/vps-proxy/client-routing.conf
+ROUTING_SRC=(https://cdn.jsdelivr.net/gh/DigneZzZ/routing@main/v2ray
+             https://raw.githubusercontent.com/DigneZzZ/routing/main/v2ray)
+
+fetch_routing_file() { # relative path -> content
+  local base
+  for base in "${ROUTING_SRC[@]}"; do
+    if curl -fsSL --max-time 20 "$base/$1" 2>/dev/null; then return 0; fi
+  done
+  return 1
+}
+
+# A profile is accepted only if it decodes to JSON that sends Russian sites direct.
+happ_profile_ok() { base64 -d 2>/dev/null <<<"${1#happ://routing/onadd/}" | jq -e '.DirectSites | index("geosite:category-ru")' >/dev/null 2>&1; }
+v2raytun_profile_ok() {
+  base64 -d 2>/dev/null <<<"$1" \
+    | jq -e '[.rules[] | select(.outboundTag=="direct") | (.domain // []) + (.ip // []) | .[]] | any(. == "geosite:category-ru" or . == "geoip:ru")' >/dev/null 2>&1
+}
+
+builtin_happ_profile() {
+  printf 'happ://routing/onadd/%s' "$(jq -nc '{
+    Name: "vps-proxy: Россия напрямую", GlobalProxy: "true",
+    RemoteDNSType: "DoH", RemoteDNSDomain: "https://cloudflare-dns.com/dns-query", RemoteDNSIP: "1.1.1.1",
+    DomesticDNSType: "DoU", DomesticDNSDomain: "", DomesticDNSIP: "77.88.8.8",
+    Geoipurl: "https://cdn.jsdelivr.net/gh/DigneZzZ/routing@main/v2ray/happ/geoip.dat",
+    Geositeurl: "https://cdn.jsdelivr.net/gh/DigneZzZ/routing@main/v2ray/happ/geosite.dat",
+    LastUpdated: "", DnsHosts: {},
+    DirectSites: ["geosite:private", "geosite:category-ru", "domain:ru", "domain:su", "domain:xn--p1ai"],
+    DirectIp: ["geoip:private", "geoip:ru"],
+    ProxySites: [], ProxyIp: [], BlockSites: ["geosite:torrent"], BlockIp: [],
+    DomainStrategy: "IPIfNonMatch", FakeDNS: "false"}' | base64 -w0)"
+}
+
+CHUNK=2000
+emit_chunks() { # app value -> one "map" per piece, each holding a constant
+  local i=0 off
+  for ((off = 0; off < ${#2}; off += CHUNK)); do
+    printf 'map $host $vps_proxy_%s_%d { default "%s"; }\n' "$1" "$i" "${2:off:CHUNK}"
+    i=$((i + 1))
+  done
+}
+chunk_refs() { # app value -> "$vps_proxy_app_0$vps_proxy_app_1…"
+  local i=0 off
+  for ((off = 0; off < ${#2}; off += CHUNK)); do
+    printf '$vps_proxy_%s_%d' "$1" "$i"
+    i=$((i + 1))
+  done
+}
+
+cmd_update_routing() {
+  local happ="" tun="" src="выключены (CLIENT_ROUTING=no)"
+  if [[ ${CLIENT_ROUTING:-yes} == yes ]]; then
+    happ=$(fetch_routing_file happ/default_deeplink.txt | tr -d '\r\n' || true)
+    tun=$(fetch_routing_file v2raytun/routing_base64.txt | tr -d '\r\n" ' || true)
+    if happ_profile_ok "$happ"; then src="DigneZzZ/routing"; else happ=$(builtin_happ_profile); src="встроенные (DigneZzZ/routing недоступен)"; fi
+    if ! v2raytun_profile_ok "$tun"; then tun=""; fi
+  fi
+  local tmp; tmp=$(mktemp "${ROUTING_CONF}.XXXXXX")
+  {
+    echo "# Written by proxyctl update-routing. Routing rules sent with subscriptions, per app."
+    # nginx refuses config strings over ~4 KB, so long values are stored in 2 KB pieces
+    # ($vps_proxy_<app>_<n>) and glued back together in the map below.
+    if [[ -n $happ ]]; then emit_chunks happ "$happ"; fi
+    if [[ -n $tun ]]; then emit_chunks tun "$tun"; fi
+    echo "map \$http_user_agent \$vps_proxy_routing {"
+    echo "    default \"\";"
+    if [[ -n $happ ]]; then echo "    \"~*happ\" \"$(chunk_refs happ "$happ")\";"; fi
+    if [[ -n $tun ]]; then echo "    \"~*v2raytun\" \"$(chunk_refs tun "$tun")\";"; fi
+    echo "}"
+  } >"$tmp"
+  chmod 644 "$tmp"
+  local old=""; if [[ -f $ROUTING_CONF ]]; then old=$(mktemp); cp -p "$ROUTING_CONF" "$old"; fi
+  mv "$tmp" "$ROUTING_CONF"
+  if [[ "${1:-}" != --no-reload ]] && [[ -e /etc/nginx/sites-enabled/vps-proxy.conf ]]; then
+    if nginx -t >/dev/null 2>&1; then
+      systemctl reload nginx
+    else
+      if [[ -n $old ]]; then mv "$old" "$ROUTING_CONF"; old=""; fi
+      die "nginx не принял новые правила маршрутизации — оставил прежние."
+    fi
+  fi
+  if [[ -n $old ]]; then rm -f "$old"; fi
+  ok "правила маршрутизации для приложений: $src"
+}
+
+# ---------- status / update / uninstall ----------
+
+check_site() { # host
+  local code
+  code=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 8 --resolve "$1:443:127.0.0.1" "https://$1/" || true)
+  if [[ $code == 200 ]]; then ok "сайт-заглушка на $1 отвечает"; else warn "сайт-заглушка на $1 ответил кодом ${code:-—}"; fi
+}
+
+cmd_status() {
+  local s
+  for s in xray nginx; do
+    if systemctl is-active --quiet "$s"; then ok "$s работает"; else warn "$s НЕ работает: journalctl -u $s -n 50"; fi
+  done
+  if [[ ${RU_TRAFFIC:-direct} == warp ]]; then
+    if grep -q '^warp=on' <<<"$(curl -fsS --max-time 8 -x "socks5h://127.0.0.1:$WARP_PORT" https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null)"; then
+      ok "WARP работает (российские сайты, пришедшие на сервер, идут через него)"
+    else
+      warn "WARP не отвечает — российские сайты могут не открываться. Попробуйте: warp-cli --accept-tos connect"
+    fi
+  fi
+  if [[ -r $CERT_DIR/fullchain.pem ]]; then
+    local end; end=$(openssl x509 -enddate -noout -in "$CERT_DIR/fullchain.pem" | cut -d= -f2)
+    if openssl x509 -checkend 86400 -noout -in "$CERT_DIR/fullchain.pem" >/dev/null; then
+      ok "сертификат действует до $end (продлевается сам)"
+    else
+      warn "сертификат истекает или истёк ($end). Проверьте: /root/.acme.sh/acme.sh --cron --home /root/.acme.sh"
+    fi
+  fi
+  if [[ $MODE == ip ]]; then
+    local code; code=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 8 https://127.0.0.1/ || true)
+    if [[ $code == 200 ]]; then ok "сайт-заглушка отвечает"; else warn "сайт-заглушка ответил кодом ${code:-—}"; fi
+  else
+    check_site "$HOST"
+    if [[ -n "${CDN_HOST:-}" ]]; then check_site "$CDN_HOST"; fi
+  fi
+  echo "Основной адрес: $HOST (режим: $MODE)"
+  if [[ -n "${CDN_HOST:-}" ]]; then echo "Запасной через Cloudflare CDN: $CDN_HOST"; fi
+  echo "Пользователей: $(clients_json | jq 'length')"
+  echo "Российские сайты, пришедшие на сервер: ${RU_TRAFFIC:-block} (warp — через Cloudflare WARP, block — блокируются)"
+  if [[ ${CLIENT_ROUTING:-yes} == yes ]]; then echo "Правила «Россия напрямую» для Happ и v2RayTun отдаются с подпиской (proxyctl update-routing — обновить)"; fi
+  return 0
+}
+
+run_xray_installer() {
+  local script; script=$(mktemp)
+  curl -fsSL "$XRAY_INSTALL_URL" -o "$script"
+  bash "$script" "$@"
+  rm -f "$script"
+}
+
+cmd_update_geodata() {   # weekly timer: geodata for Xray + fresh routing rules for the apps
+  (cmd_update_routing) || warn "Не удалось обновить правила маршрутизации — оставил прежние."
+  run_xray_installer update-geodata
+  if /usr/local/bin/xray run -test -config "$XRAY_CONFIG" >/dev/null; then
+    systemctl restart xray
+  else
+    die "После обновления geodata конфиг не проходит проверку — Xray не перезапущен."
+  fi
+}
+
+cmd_update() {
+  run_xray_installer install --without-logfiles
+  cmd_update_geodata
+  ok "Xray обновлён: $(/usr/local/bin/xray version | head -n1)"
+}
+
+cmd_uninstall() {
+  local answer
+  read -r -p "Удалить прокси (Xray, настройки nginx, ключи всех пользователей)? Введите yes: " answer
+  [[ $answer == yes ]] || { echo "Отменено."; return; }
+  systemctl disable --now vps-proxy-geodata.timer 2>/dev/null || true
+  rm -f /etc/systemd/system/vps-proxy-geodata.{service,timer}
+  run_xray_installer remove --purge || true
+  rm -f /etc/nginx/sites-enabled/vps-proxy.conf /etc/nginx/sites-available/vps-proxy.conf
+  systemctl reload nginx 2>/dev/null || true
+  if [[ -x /root/.acme.sh/acme.sh ]]; then
+    /root/.acme.sh/acme.sh --home /root/.acme.sh --remove -d "$HOST" --ecc >/dev/null 2>&1 || true
+    /root/.acme.sh/acme.sh --home /root/.acme.sh --uninstall-cronjob >/dev/null 2>&1 || true
+  fi
+  rm -f /etc/apt/sources.list.d/cloudflare-client.list /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
+  rm -rf /etc/vps-proxy /var/www/vps-proxy /var/www/vps-proxy-sub /etc/sysctl.d/99-vps-proxy.conf /etc/fail2ban/jail.d/vps-proxy.local
+  systemctl daemon-reload
+  systemctl restart fail2ban 2>/dev/null || true
+  ok "Прокси удалён. Остались: пакеты nginx, ufw, fail2ban, WARP (apt purge nginx cloudflare-warp — если не нужны),"
+  echo "правила ufw (ufw status; удалить: ufw delete allow 443/tcp) и настройки ядра до перезагрузки."
+  if [[ ${MODE:-} == cloudflare ]]; then echo "DNS-записи в Cloudflare удалите в панели, если домен больше не нужен."; fi
+  rm -f /usr/local/bin/proxyctl
+}
+
+main() {
+  local cmd=${1:-help}; shift || true
+  case "$cmd" in
+    help|-h|--help) usage; return ;;
+  esac
+  need_root "$cmd"
+  load_state
+  case "$cmd" in
+    add) cmd_add "$@" ;;
+    del|rm|remove) cmd_del "$@" ;;
+    list|ls) cmd_list ;;
+    link|show) cmd_link "$@" ;;
+    status) cmd_status ;;
+    sync) cmd_sync ;;
+    update-routing) cmd_update_routing "$@" ;;
+    update) cmd_update ;;
+    update-geodata) cmd_update_geodata ;;
+    uninstall) cmd_uninstall ;;
+    *) usage; exit 1 ;;
+  esac
+}
+
+main "$@"
