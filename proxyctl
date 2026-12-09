@@ -72,9 +72,11 @@ direct_link() { # name uuid
 }
 
 # Backup profile through Cloudflare CDN: packet-up is the mode every CDN passes.
+# With CDN_ENCRYPTION=yes it goes to its own inbound with VLESS Encryption (own path and key).
 cdn_link() { # name uuid
-  local q
-  q="encryption=none&security=tls&type=xhttp&mode=packet-up&path=$(uri "$XHTTP_PATH")&fp=chrome&alpn=$(uri 'h2,http/1.1')&sni=$CDN_HOST&host=$CDN_HOST"
+  local q enc=none path=$XHTTP_PATH
+  if [[ ${CDN_ENCRYPTION:-no} == yes ]]; then enc=$VLESS_ENC path=$CDN_PATH; fi
+  q="encryption=$(uri "$enc")&security=tls&type=xhttp&mode=packet-up&path=$(uri "$path")&fp=chrome&alpn=$(uri 'h2,http/1.1')&sni=$CDN_HOST&host=$CDN_HOST"
   printf 'vless://%s@%s:443?%s#%s\n' "$2" "$CDN_HOST" "$q" "$(uri "$1 · CDN (запасной)")"
 }
 
@@ -145,7 +147,7 @@ cmd_add() {
   [[ -z "$(user_uuid "$name")" ]] || die "«$name» уже есть. Показать ключи: proxyctl link $name"
   local id; id=$(/usr/local/bin/xray uuid)
   edit_config --arg n "$name" --arg id "$id" \
-    '(.inbounds[] | select(.tag=="xhttp-in") | .settings.clients) += [{id:$id, email:$n}]'
+    '(.inbounds[] | select(.tag=="xhttp-in" or .tag=="xhttp-cdn-in") | .settings.clients) += [{id:$id, email:$n}]'
   ok "Добавлен «$name». (Xray перезапустился — у остальных подключение на секунду переподключилось.)"
   cmd_link "$name"
 }
@@ -154,7 +156,7 @@ cmd_del() {
   local name=${1:-}; [[ -n $name ]] || die "Укажите имя: proxyctl del <имя>"
   [[ -n "$(user_uuid "$name")" ]] || die "Нет пользователя «$name»."
   edit_config --arg n "$name" \
-    '(.inbounds[] | select(.tag=="xhttp-in") | .settings.clients) |= map(select(.email != $n))'
+    '(.inbounds[] | select(.tag=="xhttp-in" or .tag=="xhttp-cdn-in") | .settings.clients) |= map(select(.email != $n))'
   if [[ -s "$SUBS_DIR/$name" ]]; then rm -f "$SUB_ROOT/$(cat "$SUBS_DIR/$name")" "$SUBS_DIR/$name"; fi
   ok "«$name» удалён: его ключи и подписка больше не работают."
 }
@@ -289,7 +291,10 @@ cmd_status() {
   check_site "$HOST"
   if [[ -n "${CDN_HOST:-}" ]]; then check_site "$CDN_HOST"; fi
   echo "Основной адрес: $HOST (режим: $MODE)"
-  if [[ -n "${CDN_HOST:-}" ]]; then echo "Запасной через Cloudflare CDN: $CDN_HOST"; fi
+  if [[ -n "${CDN_HOST:-}" ]]; then
+    echo "Запасной через Cloudflare CDN: $CDN_HOST"
+    if [[ ${CDN_ENCRYPTION:-no} == yes ]]; then echo "Запасной профиль с дополнительным шифрованием (CDN_ENCRYPTION=yes): Cloudflare видит только случайные байты"; fi
+  fi
   echo "Пользователей: $(clients_json | jq 'length')"
   echo "Российские сайты, пришедшие на сервер: ${RU_TRAFFIC:-block} (warp — через Cloudflare WARP, block — блокируются)"
   if [[ ${CLIENT_ROUTING:-yes} == yes ]]; then echo "Правила «Россия напрямую» для Happ и v2RayTun отдаются с подпиской (proxyctl update-routing — обновить)"; fi

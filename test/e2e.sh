@@ -97,8 +97,12 @@ docker exec "$VPS" cat /etc/vps-proxy/cert/fullchain.pem | docker exec -i "$CLI"
 start_client() { # user [link-number: 1 = direct, 2 = CDN] [connect-to address]
   local link; link=$(docker exec "$VPS" proxyctl link "$1" --no-qr | sed -n "${2:-1}p")
   [[ -n $link ]] || { echo "no link #${2:-1} for $1"; return 1; }
+  start_link "$link" "${3:-}"
+}
+start_link() { # vless-link [connect-to address]
+  local link=$1
   docker exec "$CLI" sh -c "pkill -x xray; while pgrep -x xray >/dev/null; do sleep 0.2; done
-    /link2client.sh '$link' '${3:-}' /ca.pem > /c.json && (xray run -c /c.json > /xray.log 2>&1 &)"
+    /link2client.sh '$link' '${2:-}' /ca.pem > /c.json && (xray run -c /c.json > /xray.log 2>&1 &)"
   # Make sure *this* client owns the SOCKS port, not a leftover one.
   for _ in $(seq 1 25); do
     docker exec "$CLI" bash -c '</dev/tcp/127.0.0.1/1080' 2>/dev/null && return 0
@@ -190,6 +194,47 @@ EOF
   check "CDN profile works through a Cloudflare-like HTTP/1.1 hop" through_tunnel -o /dev/null https://www.cloudflare.com/cdn-cgi/trace
   start_client alice 2
   check "CDN profile also works straight to the server (HTTP/2)" through_tunnel -o /dev/null https://www.cloudflare.com/cdn-cgi/trace
+
+  echo "== CDN_ENCRYPTION=yes on the existing install"
+  XCFG=/usr/local/etc/xray/config.json
+  links() { docker exec "$VPS" proxyctl link "$1" --no-qr; }
+  OLD_CDN_LINK=$(links alice | sed -n 2p)
+  docker exec "${env_args[@]}" -e CDN_ENCRYPTION=yes "$VPS" bash /src/install.sh >/dev/null
+  ENC_LINK=$(links alice | sed -n 2p)
+  check "CDN_ENCRYPTION=yes re-run keeps the direct link" bash -c "[[ '$(links alice | sed -n 1p)' == '$LINK' ]]"
+  check "CDN link carries encryption" bash -c "[[ '$ENC_LINK' == *encryption=mlkem768x25519plus.random.* ]]"
+  check "two inbounds with the same users" in_vps "jq -e '[.inbounds[] | select(.tag==\"xhttp-in\" or .tag==\"xhttp-cdn-in\") | [.settings.clients[].id]] | length == 2 and .[0] == .[1]' $XCFG"
+  check "encrypted inbound requires the key" in_vps "jq -e '.inbounds[] | select(.tag==\"xhttp-cdn-in\") | .settings.decryption | startswith(\"mlkem768x25519plus.random.\")' $XCFG"
+  start_client alice 2 127.0.0.1
+  check "encrypted CDN profile works through a Cloudflare-like HTTP/1.1 hop" through_tunnel -o /dev/null https://www.cloudflare.com/cdn-cgi/trace
+  NOKEY_LINK=$(sed -E 's/encryption=[^&]*&//' <<<"$ENC_LINK")
+  check "test link without the key really has no key" bash -c "[[ '$NOKEY_LINK' != *encryption=* ]]"
+  start_link "$NOKEY_LINK" 127.0.0.1
+  check "CDN path refuses a client without the key" bash -c "! docker exec $CLI curl -fsS --max-time 8 -x socks5h://127.0.0.1:1080 https://www.cloudflare.com/cdn-cgi/trace"
+  start_link "$OLD_CDN_LINK" 127.0.0.1
+  check "old unencrypted CDN link no longer works through the CDN name" bash -c "! docker exec $CLI curl -fsS --max-time 8 -x socks5h://127.0.0.1:1080 https://www.cloudflare.com/cdn-cgi/trace"
+
+  docker exec "${env_args[@]}" "$VPS" bash /src/install.sh >/dev/null
+  check "re-run without the variable keeps encryption and the same CDN link" bash -c "[[ '$(links alice | sed -n 2p)' == '$ENC_LINK' ]]"
+  docker exec "$VPS" proxyctl add carol >/dev/null
+  start_client carol 2 127.0.0.1
+  check "new user works on the encrypted CDN profile" through_tunnel -o /dev/null https://www.cloudflare.com/cdn-cgi/trace
+  docker exec "$VPS" proxyctl del carol >/dev/null
+  check "proxyctl del removes the user from both inbounds" in_vps "! grep -q carol $XCFG"
+
+  echo "== CDN_ENCRYPTION=no turns it off"
+  docker exec "${env_args[@]}" -e CDN_ENCRYPTION=no "$VPS" bash /src/install.sh >/dev/null
+  check "CDN_ENCRYPTION=no: one inbound again" in_vps "jq -e '[.inbounds[] | select(.tag==\"xhttp-cdn-in\")] | length == 0' $XCFG"
+  check "CDN_ENCRYPTION=no: CDN link without encryption" bash -c "links() { docker exec $VPS proxyctl link \$1 --no-qr; }; links alice | sed -n 2p | grep -q 'encryption=none'"
+  start_client alice 2 127.0.0.1
+  check "CDN profile works again without encryption" through_tunnel -o /dev/null https://www.cloudflare.com/cdn-cgi/trace
+fi
+if [[ $MODE == domain ]]; then
+  enc_out=$(docker exec "${env_args[@]}" -e CDN_ENCRYPTION=yes "$VPS" bash /src/install.sh 2>&1)
+  check "CDN_ENCRYPTION=yes without Cloudflare is skipped with a warning" grep -q 'CDN_ENCRYPTION=yes' <<<"$enc_out"
+  check "CDN_ENCRYPTION=yes without Cloudflare adds no inbound" in_vps "jq -e '[.inbounds[] | select(.tag==\"xhttp-cdn-in\")] | length == 0' /usr/local/etc/xray/config.json"
+  start_client alice
+  check "direct profile still works after that" through_tunnel -o /dev/null https://www.cloudflare.com/cdn-cgi/trace
 fi
 case $RU in
   warp)

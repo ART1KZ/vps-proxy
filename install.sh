@@ -12,6 +12,7 @@ STATE_FILE=$STATE_DIR/state.env
 CERT_DIR=$STATE_DIR/cert
 XRAY_CONFIG=/usr/local/etc/xray/config.json
 XRAY_PORT=10443
+XRAY_CDN_PORT=10444   # CDN_ENCRYPTION=yes: inbound for the CDN profile, VLESS Encryption on
 WARP_PORT=40000
 SITE_ROOT=/var/www/vps-proxy
 SUB_ROOT=/var/www/vps-proxy-sub
@@ -70,7 +71,7 @@ save_state() {
   {
     echo "# vps-proxy settings. Written by install.sh, read by proxyctl."
     local v
-    for v in MODE HOST CDN_HOST SERVER_IP XHTTP_PATH SUB_PATH RU_TRAFFIC CLIENT_ROUTING CF_TOKEN CF_ZONE_ID INSTALLED_AT; do
+    for v in MODE HOST CDN_HOST SERVER_IP XHTTP_PATH SUB_PATH RU_TRAFFIC CLIENT_ROUTING CF_TOKEN CF_ZONE_ID CDN_ENCRYPTION CDN_PATH VLESS_DEC VLESS_ENC INSTALLED_AT; do
       printf '%s=%q\n' "$v" "${!v-}"
     done
   } >"$tmp"
@@ -292,6 +293,26 @@ install_xray() {
   rm -f "$script"
 }
 
+# CDN_ENCRYPTION=yes: the CDN profile gets VLESS Encryption on top of TLS, so the CDN, which
+# terminates TLS, sees only random bytes. Keys and path are made once and kept in state.env.
+gen_cdn_encryption() {
+  [[ $CDN_ENCRYPTION == yes ]] || return 0
+  if [[ -z "${CDN_PATH:-}" ]]; then CDN_PATH="/api/$(openssl rand -hex 3)/$(openssl rand -hex 8)"; fi
+  if [[ -n "${VLESS_DEC:-}" && -n "${VLESS_ENC:-}" ]]; then return 0; fi
+  local out x25519
+  out=$(/usr/local/bin/xray vlessenc 2>/dev/null || true)
+  # Two key pairs are printed; X25519 keeps links short (the handshake is post-quantum either way).
+  x25519=$(awk '/^Authentication: X25519/ {f=1; next} /^Authentication:/ {f=0} f' <<<"$out")
+  VLESS_DEC=$(sed -n 's/.*"decryption": *"\([^"]*\)".*/\1/p' <<<"$x25519" | sed -n 1p)
+  VLESS_ENC=$(sed -n 's/.*"encryption": *"\([^"]*\)".*/\1/p' <<<"$x25519" | sed -n 1p)
+  if [[ $VLESS_DEC != mlkem768x25519plus.native.* || $VLESS_ENC != mlkem768x25519plus.native.* ]]; then
+    die "Xray не выдал ключи шифрования (нужен Xray 25.9 или новее). Обновите его: proxyctl update — и запустите установку ещё раз."
+  fi
+  # "random": the whole stream looks like random bytes, with no recognisable handshake.
+  VLESS_DEC=${VLESS_DEC/.native./.random.}
+  VLESS_ENC=${VLESS_ENC/.native./.random.}
+}
+
 gen_path() {
   if [[ -z "${XHTTP_PATH:-}" ]]; then
     XHTTP_PATH="/api/$(openssl rand -hex 3)/$(openssl rand -hex 8)"
@@ -373,7 +394,8 @@ nginx_version() { nginx -v 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1; 
 # cdn:    Cloudflare talks to the origin over HTTP/1.1, so the tunnel goes through
 #         proxy_pass with buffering off — the same as the author's production CDN vhost.
 emit_vhost() {
-  local name=$1 kind=$2 flags=$3
+  local name=$1 kind=$2 flags=$3 tunnel_path=$XHTTP_PATH upstream=vps_proxy_http
+  if [[ $kind == cdn && ${CDN_ENCRYPTION:-no} == yes ]]; then tunnel_path=$CDN_PATH upstream=vps_proxy_cdn_enc; fi
   echo "server {"
   listen 443 " ssl$http2_listen$flags"
   echo "    server_name $name;"
@@ -417,7 +439,7 @@ $keepalive_time
     }
 
     # The tunnel. Only clients that know this secret path reach Xray.
-    location $XHTTP_PATH {
+    location $tunnel_path {
         access_log off;
         client_max_body_size 0;
         client_body_timeout 24h;
@@ -441,7 +463,7 @@ EOF
         proxy_read_timeout 24h;
         proxy_send_timeout 24h;
         proxy_socket_keepalive on;
-        proxy_pass http://vps_proxy_http;
+        proxy_pass http://$upstream;
 EOF
   fi
   cat <<EOF
@@ -486,6 +508,9 @@ write_nginx() {
       # Separate pools: h2c and HTTP/1.1 connections to Xray must never be mixed.
       echo "upstream vps_proxy_h2c { server 127.0.0.1:$XRAY_PORT; keepalive 32; }"
       echo "upstream vps_proxy_http { server 127.0.0.1:$XRAY_PORT; keepalive 32; }"
+      if [[ ${CDN_ENCRYPTION:-no} == yes ]]; then
+        echo "upstream vps_proxy_cdn_enc { server 127.0.0.1:$XRAY_CDN_PORT; keepalive 32; }"
+      fi
       # SNI is required: a handshake without our name (bare IP, scanners, foreign names)
       # gets no certificate and no page.
       echo "server {"
@@ -615,18 +640,22 @@ write_xray_config() {
   self_rule=$(jq -nc --arg h "$HOST" --arg c "${CDN_HOST:-}" '[{type:"field", domain:(["full:"+$h] + (if $c != "" then ["full:"+$c] else [] end)), outboundTag:"block"}]')
 
   local tmp; tmp=$(mktemp --suffix=.json)  # Xray picks the config format by extension
+  # CDN_ENCRYPTION=yes adds a second inbound for the CDN profile: same users, own path, VLESS Encryption.
   jq -n \
     --argjson port "$XRAY_PORT" --arg path "$XHTTP_PATH" --argjson clients "$clients" \
+    --argjson cdn_port "$XRAY_CDN_PORT" --arg cdn_path "${CDN_PATH:-}" --arg dec "${VLESS_DEC:-}" \
+    --arg cdn_enc "${CDN_ENCRYPTION:-no}" \
     --argjson warp_out "$warp_out" --argjson ru_rules "$ru_rules" --argjson self_rule "$self_rule" '
+  def xhttp_in($tag; $port; $path; $dec):
+    {tag: $tag, listen: "127.0.0.1", port: $port, protocol: "vless",
+     settings: {clients: $clients, decryption: $dec},
+     streamSettings: {network: "xhttp", security: "none",
+       xhttpSettings: {path: $path, mode: "auto"}},
+     sniffing: {enabled: true, destOverride: ["http", "tls", "quic"], routeOnly: true}};
   {
     log: {loglevel: "warning", access: "none"},
-    inbounds: [{
-      tag: "xhttp-in", listen: "127.0.0.1", port: $port, protocol: "vless",
-      settings: {clients: $clients, decryption: "none"},
-      streamSettings: {network: "xhttp", security: "none",
-        xhttpSettings: {path: $path, mode: "auto"}},
-      sniffing: {enabled: true, destOverride: ["http", "tls", "quic"], routeOnly: true}
-    }],
+    inbounds: ([xhttp_in("xhttp-in"; $port; $path; "none")]
+      + (if $cdn_enc == "yes" then [xhttp_in("xhttp-cdn-in"; $cdn_port; $cdn_path; $dec)] else [] end)),
     outbounds: ([
       {tag: "direct", protocol: "freedom", streamSettings: {sockopt: {domainStrategy: "UseIPv4"}}},
       {tag: "block", protocol: "blackhole"}
@@ -757,7 +786,7 @@ main() {
   # Re-run: keep host, secret path and users. Variables given on the command line win over the saved ones.
   if [[ -f "$STATE_FILE" ]]; then
     local v overrides=()
-    for v in RU_TRAFFIC CLIENT_ROUTING CF_TOKEN; do
+    for v in RU_TRAFFIC CLIENT_ROUTING CF_TOKEN CDN_ENCRYPTION; do
       [[ -n "${!v+x}" ]] && overrides+=("$v=${!v}")
     done
     local ip_override=${SERVER_IP-}
@@ -781,6 +810,11 @@ main() {
   case "$RU_TRAFFIC" in warp|block) ;; *) die "RU_TRAFFIC может быть block или warp (сейчас: $RU_TRAFFIC)." ;; esac
   CLIENT_ROUTING=${CLIENT_ROUTING:-yes}
   if is_yes "$CLIENT_ROUTING"; then CLIENT_ROUTING=yes; else CLIENT_ROUTING=no; fi
+  if is_yes "${CDN_ENCRYPTION:-no}"; then CDN_ENCRYPTION=yes; else CDN_ENCRYPTION=no; fi
+  if [[ $CDN_ENCRYPTION == yes && -z "${CDN_HOST:-}" ]]; then
+    warn "CDN_ENCRYPTION=yes шифрует запасное подключение через Cloudflare CDN, а оно есть только у домена на Cloudflare. Пропускаю."
+    CDN_ENCRYPTION=no
+  fi
   : "${CF_TOKEN:=}" "${CF_ZONE_ID:=}"
   INSTALLED_AT=${INSTALLED_AT:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
   gen_path
@@ -789,6 +823,7 @@ main() {
   save_state   # only after DNS checks: a wrong domain or token is not remembered
   tune_kernel
   install_xray
+  gen_cdn_encryption
   install_warp
   save_state
   write_decoy_site
