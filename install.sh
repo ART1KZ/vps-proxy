@@ -11,6 +11,7 @@ STATE_DIR=/etc/vps-proxy
 STATE_FILE=$STATE_DIR/state.env
 CERT_DIR=$STATE_DIR/cert
 XRAY_CONFIG=/usr/local/etc/xray/config.json
+XRAY_BIN=/usr/local/bin/xray
 XRAY_PORT=10443
 XRAY_CDN_PORT=10444   # CDN_ENCRYPTION=yes: inbound for the CDN profile, VLESS Encryption on
 WARP_PORT=40000
@@ -300,13 +301,16 @@ gen_cdn_encryption() {
   if [[ -z "${CDN_PATH:-}" ]]; then CDN_PATH="/api/$(openssl rand -hex 3)/$(openssl rand -hex 8)"; fi
   if [[ -n "${VLESS_DEC:-}" && -n "${VLESS_ENC:-}" ]]; then return 0; fi
   local out x25519
-  out=$(/usr/local/bin/xray vlessenc 2>/dev/null || true)
+  out=$("$XRAY_BIN" vlessenc 2>/dev/null || true)
   # Two key pairs are printed; X25519 keeps links short (the handshake is post-quantum either way).
   x25519=$(awk '/^Authentication: X25519/ {f=1; next} /^Authentication:/ {f=0} f' <<<"$out")
   VLESS_DEC=$(sed -n 's/.*"decryption": *"\([^"]*\)".*/\1/p' <<<"$x25519" | sed -n 1p)
   VLESS_ENC=$(sed -n 's/.*"encryption": *"\([^"]*\)".*/\1/p' <<<"$x25519" | sed -n 1p)
   if [[ $VLESS_DEC != mlkem768x25519plus.native.* || $VLESS_ENC != mlkem768x25519plus.native.* ]]; then
-    die "Xray не выдал ключи шифрования (нужен Xray 25.9 или новее). Обновите его: proxyctl update — и запустите установку ещё раз."
+    VLESS_DEC='' VLESS_ENC=''
+    CDN_ENCRYPTION=no
+    warn "Xray не выдал ключи шифрования (xray vlessenc). Запасной профиль остаётся без дополнительного шифрования, всё остальное работает. Сообщите об этом: https://github.com/ART1KZ/vps-proxy/issues"
+    return 0
   fi
   # "random": the whole stream looks like random bytes, with no recognisable handshake.
   VLESS_DEC=${VLESS_DEC/.native./.random.}
@@ -782,6 +786,7 @@ self_test() {
 }
 
 main() {
+  local cdn_enc_applied=no   # CDN_ENCRYPTION that the running config uses (from state.env)
   check_system
   # Re-run: keep host, secret path and users. Variables given on the command line win over the saved ones.
   if [[ -f "$STATE_FILE" ]]; then
@@ -792,6 +797,7 @@ main() {
     local ip_override=${SERVER_IP-}
     # shellcheck disable=SC1090
     . "$STATE_FILE"
+    cdn_enc_applied=${CDN_ENCRYPTION:-no}
     for v in "${overrides[@]}"; do printf -v "${v%%=*}" '%s' "${v#*=}"; done
     # The saved IP may belong to the old server (state copied when moving): detect it again.
     SERVER_IP=$ip_override
@@ -815,6 +821,10 @@ main() {
     warn "CDN_ENCRYPTION=yes шифрует запасное подключение через Cloudflare CDN, а оно есть только у домена на Cloudflare. Пропускаю."
     CDN_ENCRYPTION=no
   fi
+  # Until the new Xray config is written, state.env keeps the value that is really in use:
+  # a run that stops halfway must not make proxyctl hand out links the server does not serve yet.
+  local cdn_enc_want=$CDN_ENCRYPTION
+  CDN_ENCRYPTION=${cdn_enc_applied:-no}
   : "${CF_TOKEN:=}" "${CF_ZONE_ID:=}"
   INSTALLED_AT=${INSTALLED_AT:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
   gen_path
@@ -823,7 +833,6 @@ main() {
   save_state   # only after DNS checks: a wrong domain or token is not remembered
   tune_kernel
   install_xray
-  gen_cdn_encryption
   install_warp
   save_state
   write_decoy_site
@@ -831,6 +840,9 @@ main() {
   install_proxyctl
   info "Скачиваю правила маршрутизации для приложений (российские сайты — напрямую)…"
   /usr/local/bin/proxyctl update-routing --no-reload
+  CDN_ENCRYPTION=$cdn_enc_want
+  gen_cdn_encryption   # needs Xray; falls back to "no" with a warning if it cannot make keys
+  save_state
   write_xray_config
   if cert_ok; then
     # Re-run with a working certificate: keep serving while renewing.

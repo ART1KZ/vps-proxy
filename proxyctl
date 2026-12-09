@@ -75,7 +75,7 @@ direct_link() { # name uuid
 # With CDN_ENCRYPTION=yes it goes to its own inbound with VLESS Encryption (own path and key).
 cdn_link() { # name uuid
   local q enc=none path=$XHTTP_PATH
-  if [[ ${CDN_ENCRYPTION:-no} == yes ]]; then enc=$VLESS_ENC path=$CDN_PATH; fi
+  if [[ ${CDN_ENCRYPTION:-no} == yes && -n ${VLESS_ENC:-} && -n ${CDN_PATH:-} ]]; then enc=$VLESS_ENC path=$CDN_PATH; fi
   q="encryption=$(uri "$enc")&security=tls&type=xhttp&mode=packet-up&path=$(uri "$path")&fp=chrome&alpn=$(uri 'h2,http/1.1')&sni=$CDN_HOST&host=$CDN_HOST"
   printf 'vless://%s@%s:443?%s#%s\n' "$2" "$CDN_HOST" "$q" "$(uri "$1 · CDN (запасной)")"
 }
@@ -293,7 +293,7 @@ cmd_status() {
   echo "Основной адрес: $HOST (режим: $MODE)"
   if [[ -n "${CDN_HOST:-}" ]]; then
     echo "Запасной через Cloudflare CDN: $CDN_HOST"
-    if [[ ${CDN_ENCRYPTION:-no} == yes ]]; then echo "Запасной профиль с дополнительным шифрованием (CDN_ENCRYPTION=yes): Cloudflare видит только случайные байты"; fi
+    if [[ ${CDN_ENCRYPTION:-no} == yes ]]; then echo "Запасной профиль с дополнительным шифрованием (CDN_ENCRYPTION=yes): вместо адресов сайтов Cloudflare видит случайные байты"; fi
   fi
   echo "Пользователей: $(clients_json | jq 'length')"
   echo "Российские сайты, пришедшие на сервер: ${RU_TRAFFIC:-block} (warp — через Cloudflare WARP, block — блокируются)"
